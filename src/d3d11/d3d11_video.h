@@ -1,5 +1,7 @@
 #pragma once
 
+#include <mutex>
+
 #include "d3d11_device.h"
 
 namespace dxvk {
@@ -284,6 +286,8 @@ namespace dxvk {
       const Rc<DxvkDevice>&         Device);
 
     ~D3D11VideoContext();
+
+    void PrepareBlitShaders();
 
     ULONG STDMETHODCALLTYPE AddRef();
 
@@ -676,6 +680,7 @@ namespace dxvk {
     ExportMode m_exportMode     = ExportRGBA;
 
     bool m_resourcesCreated = false;
+    std::once_flag m_createShaders;
 
     void ApplyColorMatrix(float pDst[3][4], const float pSrc[3][4]);
 

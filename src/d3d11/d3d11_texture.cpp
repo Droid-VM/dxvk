@@ -25,6 +25,10 @@ namespace dxvk {
     DXGI_VK_FORMAT_INFO   formatPacked = m_device->LookupPackedFormat(m_desc.Format, formatMode);
     m_packedFormat = formatPacked.Format;
 
+    // Native and imported decoder images both precede the first processor blit.
+    if ((m_desc.BindFlags & D3D11_BIND_DECODER) && pDevice->GetDXVKDevice()->canUseGraphicsPipelineLibrary())
+      pDevice->GetContext()->GetVideoContext().PrepareBlitShaders();
+
     DxvkImageCreateInfo imageInfo;
     imageInfo.type            = GetVkImageType();
     imageInfo.format          = formatInfo.Format;

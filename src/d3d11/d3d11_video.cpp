@@ -1622,7 +1622,18 @@ namespace dxvk {
       return;
 
     CreateUniformBuffer();
-    CreateShaders();
+    PrepareBlitShaders();
+  }
+
+
+  void D3D11VideoContext::PrepareBlitShaders() {
+    std::call_once(m_createShaders, [this] {
+      CreateShaders();
+      if (m_device->canUseGraphicsPipelineLibrary()) {
+        m_device->registerShader(m_vs);
+        m_device->registerShader(m_fs);
+      }
+    });
   }
 
 
