@@ -703,6 +703,29 @@ namespace dxvk {
           && rs.sampleCount() == VK_SAMPLE_COUNT_1_BIT;
     }
 
+    /**
+     * \brief Rasterizer sample count for multisampled-render-to-single-sampled
+     *
+     * D3D11 target-independent rasterization forces a rasterizer sample count
+     * while a single-sampled render target is bound. Without mixed-sample
+     * support this is emulated by rendering the pass through
+     * VK_EXT_multisampled_render_to_single_sampled at that sample count.
+     * Logic-op draws (integer coverage masks) are emulated by the client
+     * API with one single-sampled draw per sample position instead.
+     * \param [in] supported Whether the device supports the extension
+     * \returns Sample count to use, or 0 if the emulation does not apply
+     */
+    VkSampleCountFlagBits getMsrtssSamples(bool supported) const {
+      if (!supported
+       || ms.sampleCount() != VK_SAMPLE_COUNT_1_BIT
+       || rs.sampleCount() <= VK_SAMPLE_COUNT_1_BIT
+       || rt.getDepthStencilFormat()
+       || om.enableLogicOp())
+        return VkSampleCountFlagBits(0u);
+
+      return VkSampleCountFlagBits(rs.sampleCount());
+    }
+
     bool writesRenderTarget(
             uint32_t                        target) const {
       if (!omBlend[target].colorWriteMask())

@@ -1332,6 +1332,8 @@ namespace dxvk {
     void setDebugName(const Rc<DxvkPagedResource>& resource, const char* name);
 
   private:
+
+    void updateMsrtssState();
     
     Rc<DxvkDevice>          m_device;
     DxvkObjects*            m_common;

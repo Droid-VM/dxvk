@@ -3467,11 +3467,22 @@ namespace dxvk {
         specData.sampleCount = 1u;
     }
 
+    // Target-independent rasterization with a single-sampled render target
+    // and no depth target is emulated in the backend by rendering the pass
+    // at the forced sample count (multisampled-render-to-single-sampled).
+    // The resolve applies coverage, so shaders must see full coverage.
+    uint32_t forcedSampleCount = m_state.rs.state
+      ? m_state.rs.state->Desc().ForcedSampleCount : 0u;
+
+    if (m_state.om.sampleCount == 1u && forcedSampleCount > 1u
+     && m_state.om.dsv == nullptr && m_device->canUseMsrtss())
+      specData.tirCoverageMask = (1u << forcedSampleCount) - 1u;
+
     EmitCs([
       cSpecData = specData
     ] (DxvkContext* ctx) {
       ctx->setSpecConstants(VK_PIPELINE_BIND_POINT_GRAPHICS,
-        0u, sizeof(cSpecData), &cSpecData);
+        0u, sizeof(cSpecData) / sizeof(uint32_t), &cSpecData);
     });
   }
 
@@ -3486,38 +3497,8 @@ namespace dxvk {
           ctx->setViewports(count, viewports);
         });
 
-      // Vulkan does not provide an easy way to disable the scissor test,
-      // Set scissor rects that are at least as large as the framebuffer.
-      bool enableScissorTest = m_state.rs.state && m_state.rs.state->Desc().ScissorEnable;
-
-      // D3D11's coordinate system has its origin in the bottom left,
-      // but the viewport coordinates are aligned to the top-left
-      // corner so we can get away with flipping the viewport.
-      for (uint32_t i = 0; i < viewportCount; i++) {
-        const auto& vp = m_state.rs.viewports[i];
-
-        auto* dst = new (m_csData->at(i)) DxvkViewport();
-        dst->viewport.x = vp.TopLeftX;
-        dst->viewport.y = vp.Height + vp.TopLeftY;
-        dst->viewport.width = vp.Width;
-        dst->viewport.height = -vp.Height;
-        dst->viewport.minDepth = vp.MinDepth;
-        dst->viewport.maxDepth = vp.MaxDepth;
-
-        if (!enableScissorTest) {
-          dst->scissor.offset = VkOffset2D { 0, 0 };
-          dst->scissor.extent = VkExtent2D {
-            D3D11_VIEWPORT_BOUNDS_MAX,
-            D3D11_VIEWPORT_BOUNDS_MAX };
-        } else if (i < m_state.rs.numScissors) {
-          const auto& sr = m_state.rs.scissors[i];
-
-          dst->scissor.offset = VkOffset2D { sr.left, sr.top };
-          dst->scissor.extent = VkExtent2D {
-            uint32_t(std::max(sr.left, sr.right) - sr.left),
-            uint32_t(std::max(sr.top, sr.bottom) - sr.top) };
-        }
-      }
+      for (uint32_t i = 0; i < viewportCount; i++)
+        FillViewport(i, new (m_csData->at(i)) DxvkViewport());
     } else {
       // The backend can't handle a viewport count of zero,
       // so we should at least specify one empty viewport
@@ -3530,10 +3511,131 @@ namespace dxvk {
 
 
   template<typename ContextType>
+  void D3D11CommonContext<ContextType>::FillViewport(
+          uint32_t                          Index,
+          DxvkViewport*                     pViewport) const {
+    // Vulkan does not provide an easy way to disable the scissor test,
+    // Set scissor rects that are at least as large as the framebuffer.
+    bool enableScissorTest = m_state.rs.state && m_state.rs.state->Desc().ScissorEnable;
+
+    // D3D11's coordinate system has its origin in the bottom left,
+    // but the viewport coordinates are aligned to the top-left
+    // corner so we can get away with flipping the viewport.
+    const auto& vp = m_state.rs.viewports[Index];
+
+    pViewport->viewport.x = vp.TopLeftX;
+    pViewport->viewport.y = vp.Height + vp.TopLeftY;
+    pViewport->viewport.width = vp.Width;
+    pViewport->viewport.height = -vp.Height;
+    pViewport->viewport.minDepth = vp.MinDepth;
+    pViewport->viewport.maxDepth = vp.MaxDepth;
+
+    if (!enableScissorTest) {
+      pViewport->scissor.offset = VkOffset2D { 0, 0 };
+      pViewport->scissor.extent = VkExtent2D {
+        D3D11_VIEWPORT_BOUNDS_MAX,
+        D3D11_VIEWPORT_BOUNDS_MAX };
+    } else if (Index < m_state.rs.numScissors) {
+      const auto& sr = m_state.rs.scissors[Index];
+
+      pViewport->scissor.offset = VkOffset2D { sr.left, sr.top };
+      pViewport->scissor.extent = VkExtent2D {
+        uint32_t(std::max(sr.left, sr.right) - sr.left),
+        uint32_t(std::max(sr.top, sr.bottom) - sr.top) };
+    }
+  }
+
+
+  template<typename ContextType>
+  uint32_t D3D11CommonContext<ContextType>::GetTirMultipassSampleCount() const {
+    // Direct2D renders path geometry with target-independent rasterization:
+    // the pixel shader writes SV_Coverage to an R16_UINT mask that is
+    // combined with logic op XOR, and a later pass counts the bits. The
+    // multisampled-render-to-single-sampled emulation cannot produce such
+    // per-sample integer masks, so these draws are instead repeated once
+    // per D3D sample position with a sub-pixel viewport shift and the
+    // shader sees exactly that sample's coverage bit.
+    if (likely(!m_state.rs.state))
+      return 0u;
+
+    uint32_t sampleCount = m_state.rs.state->Desc().ForcedSampleCount;
+
+    if (likely(sampleCount <= 1u))
+      return 0u;
+
+    if (m_state.om.sampleCount != 1u || m_state.om.dsv != nullptr || !m_state.rs.numViewports)
+      return 0u;
+
+    if (!m_state.om.cbState || !m_state.om.cbState->Desc().RenderTarget[0].LogicOpEnable)
+      return 0u;
+
+    return sampleCount;
+  }
+
+
+  template<typename ContextType>
+  template<typename DrawType>
+  void D3D11CommonContext<ContextType>::EmitTirMultipassDraw(
+    const DrawType&                         draw,
+          uint32_t                          SampleCount) {
+    std::array<DxvkViewport, D3D11_VIEWPORT_AND_SCISSORRECT_OBJECT_COUNT_PER_PIPELINE> viewports = { };
+    uint32_t viewportCount = m_state.rs.numViewports;
+
+    for (uint32_t i = 0; i < viewportCount; i++)
+      FillViewport(i, &viewports[i]);
+
+    EmitCs([
+      cDraw           = draw,
+      cViewports      = viewports,
+      cViewportCount  = viewportCount,
+      cSampleCount    = SampleCount
+    ] (DxvkContext* ctx) {
+      VkSampleLocationsInfoEXT locations = util::setupSampleLocations(
+        VkSampleCountFlagBits(cSampleCount), VK_FALSE);
+
+      for (uint32_t k = 0; k < cSampleCount; k++) {
+        // Move the geometry so that sample position k lands on the pixel
+        // center, which is where single-sample rasterization tests coverage.
+        float dx = 0.5f - locations.pSampleLocations[k].x;
+        float dy = 0.5f - locations.pSampleLocations[k].y;
+
+        auto shifted = cViewports;
+
+        for (uint32_t i = 0; i < cViewportCount; i++) {
+          shifted[i].viewport.x += dx;
+          shifted[i].viewport.y += dy;
+        }
+
+        ctx->setViewports(cViewportCount, shifted.data());
+
+        uint32_t sampleBit = 1u << k;
+        ctx->pushData(VK_SHADER_STAGE_FRAGMENT_BIT, 0u, sizeof(sampleBit), &sampleBit);
+
+        if constexpr (std::is_same_v<DrawType, VkDrawIndexedIndirectCommand>)
+          ctx->drawIndexed(1u, &cDraw);
+        else
+          ctx->draw(1u, &cDraw);
+      }
+
+      uint32_t sampleBit = 0u;
+      ctx->pushData(VK_SHADER_STAGE_FRAGMENT_BIT, 0u, sizeof(sampleBit), &sampleBit);
+      ctx->setViewports(cViewportCount, cViewports.data());
+    });
+  }
+
+
+  template<typename ContextType>
   void D3D11CommonContext<ContextType>::BatchDraw(
     const VkDrawIndirectCommand&            draw) {
     if (unlikely(HasDirtyGraphicsBindings()))
       ApplyDirtyGraphicsBindings();
+
+    if (unlikely(m_state.rs.state && m_state.rs.state->Desc().ForcedSampleCount > 1u)) {
+      if (uint32_t sampleCount = GetTirMultipassSampleCount()) {
+        EmitTirMultipassDraw(draw, sampleCount);
+        return;
+      }
+    }
 
     // Batch consecutive draws if there are no state changes
     if (m_csDataType == D3D11CmdType::Draw) {
@@ -3559,6 +3661,13 @@ namespace dxvk {
     const VkDrawIndexedIndirectCommand&     draw) {
     if (unlikely(HasDirtyGraphicsBindings()))
       ApplyDirtyGraphicsBindings();
+
+    if (unlikely(m_state.rs.state && m_state.rs.state->Desc().ForcedSampleCount > 1u)) {
+      if (uint32_t sampleCount = GetTirMultipassSampleCount()) {
+        EmitTirMultipassDraw(draw, sampleCount);
+        return;
+      }
+    }
 
     // Batch consecutive draws if there are no state changes
     if (m_csDataType == D3D11CmdType::DrawIndexed) {
@@ -3716,11 +3825,11 @@ namespace dxvk {
       ctx->bindRenderTargets(Forwarder::move(cAttachments), 0u);
     });
 
-    // If necessary, update push constant for the sample count
-    if (m_state.om.sampleCount != sampleCount) {
-      m_state.om.sampleCount = sampleCount;
-      ApplyRasterizerSampleCount();
-    }
+    // Update spec constants for the sample count. The TIR coverage mask
+    // also depends on whether a depth target is bound, so always re-apply;
+    // unchanged values do not dirty any state.
+    m_state.om.sampleCount = sampleCount;
+    ApplyRasterizerSampleCount();
   }
 
 

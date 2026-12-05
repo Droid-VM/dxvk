@@ -69,6 +69,7 @@ namespace dxvk {
     VkAttachmentFeedbackLoopInfoEXT depthStencilFeedbackLoop = { };
     VkRenderingAttachmentInfo depth = { };
     VkRenderingAttachmentInfo stencil = { };
+    VkMultisampledRenderToSingleSampledInfoEXT msrtss = { };
     VkRenderingInfo rendering = { };
   };
 

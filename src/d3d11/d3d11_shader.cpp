@@ -162,9 +162,66 @@ namespace dxvk {
             rewriteBuiltIn(builder, inputDef, pushData);
           } break;
 
+          case ir::BuiltIn::eSampleMask: {
+            if (shaderStage == ir::ShaderStage::ePixel)
+              rewriteCoverageInput(builder, entryPoint, inputDef);
+          } break;
+
           default:
             break;
         }
+      }
+    }
+
+    /**
+     * \brief Makes SV_Coverage reads honour the TIR emulation
+     *
+     * Target-independent rasterization with a single-sampled render target
+     * is emulated in two ways, and both replace the coverage the shader sees:
+     * - Logic-op draws (Direct2D's R16_UINT coverage masks) are repeated once
+     *   per D3D sample position; fragment push data at offset 0 then holds
+     *   that sample's coverage bit.
+     * - Other draws render through multisampled-render-to-single-sampled,
+     *   whose resolve applies coverage, so spec constant 1 holds the full
+     *   D3D coverage mask.
+     * Both values are 0 when not emulating.
+     */
+    static void rewriteCoverageInput(dxbc_spv::ir::Builder& builder, dxbc_spv::ir::SsaDef entryPoint, dxbc_spv::ir::SsaDef inputDef) {
+      using namespace dxbc_spv;
+
+      small_vector<ir::SsaDef, 32u> uses;
+      builder.getUses(inputDef, uses);
+
+      ir::SsaDef specMask = {};
+      ir::SsaDef pushBit = {};
+      ir::SsaDef zero = {};
+
+      for (auto use : uses) {
+        // Copy the op since adding instructions may invalidate references
+        ir::Op loadOp = builder.getOp(use);
+
+        if (loadOp.getOpCode() != ir::OpCode::eInputLoad)
+          continue;
+
+        if (!specMask) {
+          specMask = builder.add(ir::Op::DclSpecConstant(
+            ir::ScalarType::eU32, entryPoint, 1u, 0u));
+          builder.add(ir::Op::DebugName(specMask, "tirCoverageMask"));
+          pushBit = builder.add(ir::Op::DclPushData(
+            ir::ScalarType::eU32, entryPoint, 0u, ir::ShaderStage::ePixel));
+          builder.add(ir::Op::DebugName(pushBit, "tirSampleBit"));
+          zero = builder.makeConstant(0u);
+        }
+
+        auto load = builder.addAfter(use, ir::Op::InputLoad(loadOp.getType(),
+          inputDef, ir::SsaDef(loadOp.getOperand(1u))));
+        auto specCond = builder.addAfter(load, ir::Op::INe(ir::ScalarType::eBool, specMask, zero));
+        auto specSel = builder.addAfter(specCond, ir::Op::Select(loadOp.getType(), specCond, specMask, load));
+        auto bit = builder.addAfter(specSel, ir::Op::PushDataLoad(ir::ScalarType::eU32, pushBit, ir::SsaDef()));
+        auto bitCond = builder.addAfter(bit, ir::Op::INe(ir::ScalarType::eBool, bit, zero));
+        auto mask = builder.addAfter(bitCond, ir::Op::Select(loadOp.getType(), bitCond, bit, specSel));
+
+        builder.rewriteDef(use, mask);
       }
     }
 

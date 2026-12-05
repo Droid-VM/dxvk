@@ -167,6 +167,20 @@ namespace dxvk {
       imageInfo.shared = VK_TRUE;
     }
 
+    // Single-sampled render targets may be rendered to with a higher
+    // rasterizer sample count through multisampled-render-to-single-
+    // sampled, which is how D3D11 target-independent rasterization
+    // (ForcedSampleCount with a bound RTV) is emulated.
+    if (imageInfo.sampleCount == VK_SAMPLE_COUNT_1_BIT
+     && imageInfo.type == VK_IMAGE_TYPE_2D
+     && (imageInfo.usage & VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT)
+     && m_device->GetDXVKDevice()->features().extMultisampledRenderToSingleSampled.multisampledRenderToSingleSampled) {
+      imageInfo.flags |= VK_IMAGE_CREATE_MULTISAMPLED_RENDER_TO_SINGLE_SAMPLED_BIT_EXT;
+
+      if (!CheckImageSupport(&imageInfo, VK_IMAGE_TILING_OPTIMAL))
+        imageInfo.flags &= ~VK_IMAGE_CREATE_MULTISAMPLED_RENDER_TO_SINGLE_SAMPLED_BIT_EXT;
+    }
+
     // Some image formats (i.e. the R32G32B32 ones) are
     // only supported with linear tiling on most GPUs
     if (!CheckImageSupport(&imageInfo, VK_IMAGE_TILING_OPTIMAL))

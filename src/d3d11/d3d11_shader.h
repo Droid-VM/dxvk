@@ -36,6 +36,10 @@ namespace dxvk {
   /** Specialization constants */
   struct D3D11SpecData {
     uint32_t sampleCount = 0u;
+    /// Non-zero while emulating target-independent rasterization: the
+    /// pixel shader reads this as SV_Coverage, since the pass resolve
+    /// already applies the real coverage of the forced sample count.
+    uint32_t tirCoverageMask = 0u;
   };
 
   /**
