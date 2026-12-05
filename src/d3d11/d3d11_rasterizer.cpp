@@ -31,12 +31,22 @@ namespace dxvk {
       ? VK_FRONT_FACE_COUNTER_CLOCKWISE
       : VK_FRONT_FACE_CLOCKWISE);
 
+    // D3D11.1 requires ForcedSampleCount up to 16, which most Vulkan
+    // devices (Adreno: 4) cannot rasterize. Clamp to the device limit;
+    // the D3D-side coverage mask then has fewer bits than requested,
+    // which the TIR emulation compensates for in the pixel shader.
+    auto sampleCountSupported = device->GetDXVKDevice()->properties().core.properties.limits.framebufferNoAttachmentsSampleCounts;
+    auto sampleCount = VkSampleCountFlags(desc.ForcedSampleCount);
+
+    while (sampleCount && !(sampleCountSupported & sampleCount))
+      sampleCount >>= 1u;
+
     // In the backend we treat depth bias as a dynamic state because
     // some games like to put random/uninitialized numbers here, but
     // we do not need to enable it in case the parameters are both 0.
     m_state.setDepthClip(desc.DepthClipEnable);
     m_state.setConservativeMode(DecodeConservativeRasterizationMode(desc.ConservativeRaster));
-    m_state.setSampleCount(desc.ForcedSampleCount);
+    m_state.setSampleCount(sampleCount);
     m_state.setFlatShading(false);
     m_state.setLineMode(VK_LINE_RASTERIZATION_MODE_DEFAULT_EXT);
 
@@ -163,7 +173,7 @@ namespace dxvk {
     dstDesc.ScissorEnable         = pSrcDesc->ScissorEnable;
     dstDesc.MultisampleEnable     = pSrcDesc->MultisampleEnable;
     dstDesc.AntialiasedLineEnable = pSrcDesc->AntialiasedLineEnable;
-    dstDesc.ForcedSampleCount     = 0;
+    dstDesc.ForcedSampleCount     = pSrcDesc->ForcedSampleCount;
     dstDesc.ConservativeRaster    = D3D11_CONSERVATIVE_RASTERIZATION_MODE_OFF;
     return dstDesc;
   }
