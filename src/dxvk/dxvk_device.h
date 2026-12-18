@@ -213,6 +213,15 @@ namespace dxvk {
     }
 
     /**
+     * \brief Checks for multisampled-render-to-single-sampled support
+     * \returns \c true if single-sampled targets can be rasterized at a
+     *    higher sample count (D3D11 target-independent rasterization)
+     */
+    bool canUseMsrtss() const {
+      return m_features.extMultisampledRenderToSingleSampled.multisampledRenderToSingleSampled;
+    }
+
+    /**
      * \brief Device properties
      * \returns Device properties
      */

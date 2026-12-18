@@ -197,6 +197,9 @@ namespace dxvk {
     // them in order to potentially reduce lock contention.
     std::vector<DxvkCsQueuedChunk> ordered;
     std::vector<DxvkCsQueuedChunk> highPrio;
+#ifdef DXVK_BUILD_UMD
+    bool failed = false;
+#endif
 
     try {
       while (!m_stopped.load()) {
@@ -247,7 +250,23 @@ namespace dxvk {
 
           m_context->addStatCtr(DxvkStatCounter::CsChunkCount, 1);
 
+#ifdef DXVK_BUILD_UMD
+          // Once a chunk has thrown (typically after the adapter has been
+          // removed), keep retiring chunks without executing them. Leaving
+          // the thread would strand every synchronize() caller forever: the
+          // D3D runtime then hangs in DWM on a device it is trying to drop.
+          if (!failed) {
+            try {
+              entry.chunk->executeAll(m_context.ptr());
+            } catch (const DxvkError& e) {
+              Logger::err("Exception on CS thread, dropping further work");
+              Logger::err(e.message());
+              failed = true;
+            }
+          }
+#else
           entry.chunk->executeAll(m_context.ptr());
+#endif
 
           if (entry.seq) {
             // Use a separate mutex for the chunk counter, this will only

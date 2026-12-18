@@ -164,6 +164,9 @@ namespace dxvk {
     VkOffset2D          renderAreaLo = { };
     VkOffset2D          renderAreaHi = { };
     VkBool32            renderLayered = VK_FALSE;
+    /// Rasterizer sample count of the current render pass if it renders
+    /// single-sampled targets through multisampled-render-to-single-sampled
+    VkSampleCountFlagBits msrtssSamples = VkSampleCountFlagBits(0u);
   };
 
 

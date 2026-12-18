@@ -34,6 +34,7 @@ namespace dxvk {
     HANDLE_EXT(extMemoryBudget);                   \
     HANDLE_EXT(extMemoryPriority);                 \
     HANDLE_EXT(extMultiDraw);                      \
+    HANDLE_EXT(extMultisampledRenderToSingleSampled); \
     HANDLE_EXT(extNonSeamlessCubeMap);             \
     HANDLE_EXT(extPageableDeviceLocalMemory);      \
     HANDLE_EXT(extRobustness2);                    \
@@ -977,6 +978,10 @@ namespace dxvk {
 
       /* Optionally used to batch consecutive draws */
       ENABLE_EXT_FEATURE(extMultiDraw, multiDraw, false),
+
+      /* Emulates D3D11 target-independent rasterization (ForcedSampleCount
+       * with a single-sampled render target) on GPUs without mixed samples */
+      ENABLE_EXT_FEATURE(extMultisampledRenderToSingleSampled, multisampledRenderToSingleSampled, false),
 
       /* Legacy cubemap for older client APIs */
       ENABLE_EXT_FEATURE(extNonSeamlessCubeMap, nonSeamlessCubeMap, false),

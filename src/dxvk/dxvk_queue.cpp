@@ -212,6 +212,16 @@ namespace dxvk {
 
           if (m_lastError != VK_ERROR_DEVICE_LOST)
             m_device->waitForIdle();
+
+#ifdef DXVK_BUILD_UMD
+          // The command list never reached the GPU, but the CPU fences it
+          // signals still have waiters: a DDI Flush blocks on the immediate
+          // context's submission fence. Let the finish thread release it so
+          // those fences advance; dropping it here hangs the D3D runtime (and
+          // DWM with it) forever once the adapter is removed.
+          if (entry.submit.cmdList != nullptr)
+            m_finishQueue.push(std::move(entry));
+#endif
         }
 
         m_submitQueue.pop();
@@ -250,7 +260,15 @@ namespace dxvk {
       DxvkSubmitEntry entry = std::move(m_finishQueue.front());
       lock.unlock();
       
-      if (entry.submit.cmdList != nullptr) {
+#ifdef DXVK_BUILD_UMD
+      // A failed submission forwarded by submitCmdLists: nothing runs on the
+      // GPU and the error is already recorded, only release and signal below.
+      bool submitted = entry.result == VK_SUCCESS;
+#else
+      bool submitted = true;
+#endif
+
+      if (entry.submit.cmdList != nullptr && submitted) {
         VkResult status = m_lastError.load();
 
         if (status != VK_ERROR_DEVICE_LOST) {

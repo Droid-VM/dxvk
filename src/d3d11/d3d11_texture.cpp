@@ -25,6 +25,10 @@ namespace dxvk {
     DXGI_VK_FORMAT_INFO   formatPacked = m_device->LookupPackedFormat(m_desc.Format, formatMode);
     m_packedFormat = formatPacked.Format;
 
+    // Native and imported decoder images both precede the first processor blit.
+    if ((m_desc.BindFlags & D3D11_BIND_DECODER) && pDevice->GetDXVKDevice()->canUseGraphicsPipelineLibrary())
+      pDevice->GetContext()->GetVideoContext().PrepareBlitShaders();
+
     DxvkImageCreateInfo imageInfo;
     imageInfo.type            = GetVkImageType();
     imageInfo.format          = formatInfo.Format;
@@ -161,6 +165,20 @@ namespace dxvk {
       imageInfo.stages |= VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT;
       imageInfo.access |= VK_ACCESS_SHADER_READ_BIT;
       imageInfo.shared = VK_TRUE;
+    }
+
+    // Single-sampled render targets may be rendered to with a higher
+    // rasterizer sample count through multisampled-render-to-single-
+    // sampled, which is how D3D11 target-independent rasterization
+    // (ForcedSampleCount with a bound RTV) is emulated.
+    if (imageInfo.sampleCount == VK_SAMPLE_COUNT_1_BIT
+     && imageInfo.type == VK_IMAGE_TYPE_2D
+     && (imageInfo.usage & VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT)
+     && m_device->GetDXVKDevice()->features().extMultisampledRenderToSingleSampled.multisampledRenderToSingleSampled) {
+      imageInfo.flags |= VK_IMAGE_CREATE_MULTISAMPLED_RENDER_TO_SINGLE_SAMPLED_BIT_EXT;
+
+      if (!CheckImageSupport(&imageInfo, VK_IMAGE_TILING_OPTIMAL))
+        imageInfo.flags &= ~VK_IMAGE_CREATE_MULTISAMPLED_RENDER_TO_SINGLE_SAMPLED_BIT_EXT;
     }
 
     // Some image formats (i.e. the R32G32B32 ones) are

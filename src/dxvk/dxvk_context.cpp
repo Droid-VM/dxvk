@@ -2966,6 +2966,23 @@ namespace dxvk {
                   DxvkContextFlag::GpDirtyDepthClip);
       m_state.gp.state.rs = rsInfo;
     }
+
+    updateMsrtssState();
+  }
+
+
+  void DxvkContext::updateMsrtssState() {
+    // Entering or leaving target-independent rasterization changes the
+    // sample count the render pass itself was started with.
+    VkSampleCountFlagBits msrtssSamples = m_state.gp.state.getMsrtssSamples(m_device->canUseMsrtss());
+
+    if (unlikely(msrtssSamples != m_state.om.msrtssSamples)) {
+      m_flags.set(DxvkContextFlag::GpDirtyMultisampleState,
+                  DxvkContextFlag::GpDirtySampleLocations);
+
+      if (m_flags.test(DxvkContextFlag::GpRenderPassActive))
+        m_flags.set(DxvkContextFlag::GpRenderPassNeedsFlush);
+    }
   }
   
   
@@ -3003,6 +3020,8 @@ namespace dxvk {
       m_state.gp.state.om.feedbackLoop());
     
     m_flags.set(DxvkContextFlag::GpDirtyPipelineState);
+
+    updateMsrtssState();
   }
   
   
@@ -6533,6 +6552,22 @@ namespace dxvk {
       renderingInheritance.stencilAttachmentFormat = depthStencilFormat;
     }
 
+    // D3D11 target-independent rasterization: render single-sampled targets
+    // at the forced rasterizer sample count and resolve at the end of the
+    // pass. Must match the sample count the pipelines are compiled with.
+    VkSampleCountFlagBits msrtssSamples = m_state.gp.state.getMsrtssSamples(m_device->canUseMsrtss());
+    m_state.om.msrtssSamples = msrtssSamples;
+
+    if (msrtssSamples) {
+      auto& msrtss = m_state.om.renderingInfo.msrtss;
+      msrtss = { VK_STRUCTURE_TYPE_MULTISAMPLED_RENDER_TO_SINGLE_SAMPLED_INFO_EXT };
+      msrtss.multisampledRenderToSingleSampledEnable = VK_TRUE;
+      msrtss.rasterizationSamples = msrtssSamples;
+      msrtss.pNext = std::exchange(renderingInfo.pNext, &msrtss);
+
+      renderingInheritance.rasterizationSamples = msrtssSamples;
+    }
+
     // Make sure we get compression with input attachments whenever possible
     if (hasInputAttachmentRt
      && m_device->features().khrMaintenance10.maintenance10
@@ -8009,6 +8044,9 @@ namespace dxvk {
           : VK_SAMPLE_COUNT_1_BIT;
       }
 
+      if (VkSampleCountFlagBits msrtssSamples = m_state.gp.state.getMsrtssSamples(m_device->canUseMsrtss()))
+        sampleCount = msrtssSamples;
+
       VkSampleMask sampleMask = m_state.gp.state.ms.sampleMask() & ((1u << sampleCount) - 1u);
       m_cmd->cmdSetMultisampleState(sampleCount, sampleMask);
 
@@ -8034,6 +8072,9 @@ namespace dxvk {
 
       if (!msSampleCount)
         msSampleCount = rsSampleCount ? rsSampleCount : VK_SAMPLE_COUNT_1_BIT;
+
+      if (VkSampleCountFlagBits msrtssSamples = m_state.gp.state.getMsrtssSamples(m_device->canUseMsrtss()))
+        msSampleCount = msrtssSamples;
 
       bool center = m_state.gp.state.useSampleLocations();
       bool enable = m_device->canUseSampleLocations(msSampleCount);

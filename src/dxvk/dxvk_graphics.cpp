@@ -361,6 +361,19 @@ namespace dxvk {
         : VK_SAMPLE_COUNT_1_BIT;
     }
 
+    // D3D11 target-independent rasterization with a single-sampled render
+    // target: rasterize at the forced sample count into an implicit
+    // multisampled attachment that the render pass resolves.
+    VkSampleCountFlagBits msrtssSamples = state.getMsrtssSamples(device->canUseMsrtss());
+
+    if (msrtssSamples) {
+      msInfo.rasterizationSamples = msrtssSamples;
+
+      msrtssInfo.multisampledRenderToSingleSampledEnable = VK_TRUE;
+      msrtssInfo.rasterizationSamples = msrtssSamples;
+      msrtssInfo.pNext = std::exchange(rtInfo.pNext, &msrtssInfo);
+    }
+
     if (shaders.fs && shaders.fs->metadata().flags.test(DxvkShaderFlag::HasSampleRateShading)) {
       msInfo.sampleShadingEnable  = VK_TRUE;
       msInfo.minSampleShading     = 1.0f;
@@ -387,6 +400,7 @@ namespace dxvk {
            && cbInfo.logicOp                  == other.cbInfo.logicOp
            && cbInfo.attachmentCount          == other.cbInfo.attachmentCount
            && msInfo.rasterizationSamples     == other.msInfo.rasterizationSamples
+           && msrtssInfo.multisampledRenderToSingleSampledEnable == other.msrtssInfo.multisampledRenderToSingleSampledEnable
            && msInfo.sampleShadingEnable      == other.msInfo.sampleShadingEnable
            && msInfo.minSampleShading         == other.msInfo.minSampleShading
            && msInfo.alphaToCoverageEnable    == other.msInfo.alphaToCoverageEnable
@@ -429,6 +443,7 @@ namespace dxvk {
     hash.add(uint32_t(cbInfo.logicOp));
     hash.add(uint32_t(cbInfo.attachmentCount));
     hash.add(uint32_t(msInfo.rasterizationSamples));
+    hash.add(uint32_t(msrtssInfo.multisampledRenderToSingleSampledEnable));
     hash.add(uint32_t(msInfo.alphaToCoverageEnable));
     hash.add(uint32_t(msInfo.alphaToOneEnable));
     hash.add(uint32_t(msSampleMask));

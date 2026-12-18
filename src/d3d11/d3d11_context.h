@@ -851,6 +851,17 @@ namespace dxvk {
 
     void ApplyViewportState();
 
+    void FillViewport(
+            uint32_t                          Index,
+            DxvkViewport*                     pViewport) const;
+
+    uint32_t GetTirMultipassSampleCount() const;
+
+    template<typename DrawType>
+    void EmitTirMultipassDraw(
+      const DrawType&                         draw,
+            uint32_t                          SampleCount);
+
     void BatchDraw(
       const VkDrawIndirectCommand&            draw);
 
